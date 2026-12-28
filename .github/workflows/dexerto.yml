@@ -2,11 +2,11 @@ name: Dexerto to Telegram
 
 on:
   schedule:
-    - cron: "0 */4 * * *"   # every 4 hours (UTC)
-  workflow_dispatch:         # lets you run it manually from the Actions tab
+    - cron: "0 */4 * * *" # every 4 hours (UTC)
+  workflow_dispatch: # lets you run it manually from the Actions tab
 
 permissions:
-  contents: write            # needed to save state.json
+  contents: write # needed to save state.json
 
 concurrency:
   group: dexerto-telegram
@@ -30,6 +30,12 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           X_USERNAME: Dexerto
+          TRANSLATE_TO: fa
+          USE_RICH_MESSAGES: "1" # set "0" for classic sendMessage HTML
+          COLLAPSE_ORIGINAL: "1" # set "0" to show original text expanded by default
+          EMBED_MEDIA: "1" # embed photos/videos inside rich messages
+          LINK_TEXT: "Dexerto 🪻"
+          HASHTAGS: "#سرگرمی"
 
       - name: Save state
         if: always()
@@ -38,6 +44,6 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add state.json
-            git commit -m "Update state"
+            git commit -m "Update state [skip ci]"
             git push
           fi
