@@ -34,6 +34,8 @@ jobs:
           EMBED_MEDIA: "1" # embed photos/videos inside rich messages
           LINK_TEXT: "Dexerto 🪻"
           HASHTAGS: "#سرگرمی"
+          CHANNEL_URL: "https://t.me/YourChannelUsername"
+          CHANNEL_TEXT: "@YourChannelUsername" # or your channel's display name
 
       - name: Save state
         if: always()
