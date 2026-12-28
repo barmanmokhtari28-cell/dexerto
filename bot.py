@@ -13,10 +13,10 @@ and sent using Telegram Bot API 10.x Rich Messages (`sendRichMessage`):
   - Embedded photo/video or <tg-collage> grid
   - Original English text on bottom (<details> block)
   - <footer> with localized <tg-time> + hashtags
-  - Native <tg-button-row> link button to the X post
+  - Native <tg-button-row> with Dexerto source button + your channel button
 
 Falls back automatically to text-only Rich Message or classic `sendMessage`
-with an fxtwitter.com preview card if media or rich sending fails.
+with an fxtwitter.com preview card and inline buttons if needed.
 """
 import html
 import json
@@ -51,10 +51,15 @@ COLLAPSE_ORIGINAL = (os.environ.get("COLLAPSE_ORIGINAL") or "1") != "0"
 LINK_PREVIEW = (os.environ.get("TG_LINK_PREVIEW") or "1") != "0"
 PREVIEW_DOMAIN = os.environ.get("PREVIEW_DOMAIN") or "fxtwitter.com"
 
-# Text of the button / hyperlink at the bottom of each message.
+# Source button text & hashtags.
 LINK_TEXT = os.environ.get("LINK_TEXT") or "Dexerto 🪻"
-# Hashtag(s) added at the end of every message.
 HASHTAGS = os.environ.get("HASHTAGS") or "#سرگرمی"
+
+# Optional channel button overrides.
+# If TELEGRAM_CHAT_ID starts with "@", both auto-fill from it.
+# Required only if TELEGRAM_CHAT_ID is numeric (e.g. -1001234567890).
+CHANNEL_URL = (os.environ.get("CHANNEL_URL") or "").strip()
+CHANNEL_TEXT = (os.environ.get("CHANNEL_TEXT") or "").strip()
 
 UA = os.environ.get("USER_AGENT") or (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -314,6 +319,17 @@ def pick_new(posts: list[dict], last_id: str | None) -> list[dict]:
     return sorted(out, key=lambda p: int(p["id"]))  # oldest first
 
 
+def get_channel_button() -> tuple[str, str] | None:
+    """Return (label, url) for your channel button, or None if not configured."""
+    url = CHANNEL_URL
+    if not url and TG_CHAT.startswith("@"):
+        url = f"https://t.me/{TG_CHAT.lstrip('@')}"
+    if not url:
+        return None
+    label = CHANNEL_TEXT or (TG_CHAT if TG_CHAT.startswith("@") else "کانال ما")
+    return label, url
+
+
 def split_headline(text: str) -> tuple[str, str]:
     """Split a post into (headline, rest). Handles both English and Persian punctuation."""
     text = text.strip()
@@ -396,13 +412,19 @@ def build_rich_message(post: dict, translated: str, include_media: bool = True) 
         footer_bits.append(html.escape(HASHTAGS))
     parts.append(f"<footer>{'  •  '.join(footer_bits)}</footer>")
 
-    # Native button linking to the original X post.
+    # Side-by-side buttons: Dexerto post link + your channel link.
     safe_url = html.escape(post_url, quote=True)
-    parts.append(
-        '<tg-button-row align="center">'
+    buttons = [
         f'<tg-button type="url" style="primary" url="{safe_url}">{html.escape(LINK_TEXT)}</tg-button>'
-        "</tg-button-row>"
-    )
+    ]
+    ch_btn = get_channel_button()
+    if ch_btn:
+        ch_label, ch_url = ch_btn
+        safe_ch_url = html.escape(ch_url, quote=True)
+        buttons.append(
+            f'<tg-button type="url" style="success" url="{safe_ch_url}">{html.escape(ch_label)}</tg-button>'
+        )
+    parts.append(f'<tg-button-row align="center">{"".join(buttons)}</tg-button-row>')
 
     rich_message = {
         "html": "".join(parts),
@@ -413,8 +435,8 @@ def build_rich_message(post: dict, translated: str, include_media: bool = True) 
     return rich_message
 
 
-def build_classic_message(post: dict, translated: str) -> tuple[str, dict]:
-    """Fallback classic sendMessage (HTML) payload."""
+def build_classic_message(post: dict, translated: str) -> tuple[str, dict, dict]:
+    """Fallback classic sendMessage (HTML) payload with inline keyboard buttons."""
     post_url = f"https://x.com/{USERNAME}/status/{post['id']}"
     preview_url = f"https://{PREVIEW_DOMAIN}/{USERNAME}/status/{post['id']}"
 
@@ -432,7 +454,6 @@ def build_classic_message(post: dict, translated: str) -> tuple[str, dict]:
         if rest:
             parts.append(f"<blockquote>{html.escape(rest)}</blockquote>")
 
-    parts.append(f'🔗 <a href="{html.escape(post_url, quote=True)}">{html.escape(LINK_TEXT)}</a>')
     if HASHTAGS:
         parts.append(html.escape(HASHTAGS))
 
@@ -441,7 +462,15 @@ def build_classic_message(post: dict, translated: str) -> tuple[str, dict]:
         options = {"url": preview_url, "prefer_large_media": True}
     else:
         options = {"is_disabled": True}
-    return text, options
+
+    row = [{"text": LINK_TEXT, "url": post_url}]
+    ch_btn = get_channel_button()
+    if ch_btn:
+        ch_label, ch_url = ch_btn
+        row.append({"text": ch_label, "url": ch_url})
+    reply_markup = {"inline_keyboard": [row]}
+
+    return text, options, reply_markup
 
 
 # ---------- telegram sending ----------
@@ -478,8 +507,8 @@ def send_telegram(post: dict, translated: str) -> None:
             return
         log(f"  sendRichMessage failed ({r.status_code}): {r.text}; falling back to sendMessage")
 
-    # 3) Classic HTML fallback.
-    text, preview_options = build_classic_message(post, translated)
+    # 3) Classic HTML fallback with inline keyboard buttons.
+    text, preview_options, reply_markup = build_classic_message(post, translated)
     r = _tg_post(
         "sendMessage",
         {
@@ -487,6 +516,7 @@ def send_telegram(post: dict, translated: str) -> None:
             "text": text,
             "parse_mode": "HTML",
             "link_preview_options": preview_options,
+            "reply_markup": reply_markup,
         },
     )
     if not r.ok:
